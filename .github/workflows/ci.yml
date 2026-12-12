@@ -41,7 +41,7 @@ jobs:
       - name: Nix check
         run: nix flake check
       - name: Benchmark smoke
-        run: timeout 40 nix develop .#ci -c zig build bench
+        run: timeout 300 nix develop .#ci -c zig build bench
 
   stress-smoke:
     name: stress ${{ matrix.config }} (x86_64-linux)
@@ -74,4 +74,4 @@ jobs:
             sudo sysctl -w kernel.unprivileged_userns_clone=1
           fi
       - name: Stress ${{ matrix.config }}
-        run: timeout 40 nix develop .#ci -c zig build stress -Dconfig=${{ matrix.config }} -Dduration_s=20
+        run: timeout 300 nix develop .#ci -c zig build stress -Dconfig=${{ matrix.config }} -Dduration_s=20

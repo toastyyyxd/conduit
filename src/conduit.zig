@@ -61,7 +61,7 @@ const ClaimMode = enum { exact, partial, tiered };
 // a single-role side still has to fence its copy
 // against the other side because claiming advances the counter before the data is copied, so
 // aliasing claimed and published would let the other side read a slot too early or
-// overwrite one that has not been copied out yet. 
+// overwrite one that has not been copied out yet.
 fn usesSplitCounters(comptime config: Config) bool {
     return config.ordering == .fifo;
 }
