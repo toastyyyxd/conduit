@@ -1,0 +1,15 @@
+.{
+    .name = .conduit,
+    .version = "0.1.0",
+    .fingerprint = 0xfdbb5281e4d4e395,
+    .minimum_zig_version = "0.18.0-dev.1153+c62948217",
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "test",
+        "bench",
+        "stress",
+        "README.md",
+    },
+}

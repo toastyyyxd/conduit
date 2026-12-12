@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: tests (x86_64-linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Allow unprivileged user namespaces
+        # zig2nix wraps Zig with bubblewrap; Ubuntu 24.04 restricts
+        # unprivileged user namespaces via AppArmor.
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+      - name: Format check
+        run: nix develop .#ci -c zig fmt --check build.zig src test bench stress
+      - name: Unit, concurrency and ordering tests
+        run: nix develop .#ci -c zig build test --summary all
+      - name: Nix check
+        run: nix flake check
+      - name: Benchmark smoke
+        run: timeout 40 nix develop .#ci -c zig build bench
+
+  stress-smoke:
+    name: stress ${{ matrix.config }} (x86_64-linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - spsc_fifo
+          - mpsc_fifo
+          - spmc_fifo
+          - mpmc_fifo
+          - spsc_unordered
+          - mpsc_unordered
+          - spmc_unordered
+          - mpmc_unordered
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Allow unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+      - name: Stress ${{ matrix.config }}
+        run: timeout 40 nix develop .#ci -c zig build stress -Dconfig=${{ matrix.config }} -Dduration_s=20

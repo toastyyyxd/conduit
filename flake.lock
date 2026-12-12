@@ -1,0 +1,123 @@
+{
+  "nodes": {
+    "flake-utils": {
+      "inputs": {
+        "systems": "systems"
+      },
+      "locked": {
+        "lastModified": 1794427683,
+        "narHash": "sha256-o7ey9gEilsxaifqJWnBDlYSKbNWYQYtKwDyXeZU2kaU=",
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "rev": "cd489559845d81f673a12885576016c65cbe9363",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1794805320,
+        "narHash": "sha256-t01vnukq6bhPcza+9z2N74i1RizdrfQYBCUWKqHMj1I=",
+        "owner": "nixos",
+        "repo": "nixpkgs",
+        "rev": "f6d0c65fd4bc20d15fb5c51cbe8d60fa662ab4b7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nixos",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "zig2nix": "zig2nix",
+        "zls-overlay": "zls-overlay"
+      }
+    },
+    "systems": {
+      "locked": {
+        "lastModified": 1791244623,
+        "narHash": "sha256-uuanbkFk8a313Zfrxdcz8Us/yQtaxNnKJtX8v0ZPpd8=",
+        "owner": "nix-systems",
+        "repo": "default",
+        "rev": "d36eeed142f88b5a636f2e3856a53c61654cf29b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-systems",
+        "repo": "default",
+        "type": "github"
+      }
+    },
+    "zig-flake": {
+      "inputs": {
+        "nixpkgs": [
+          "zls-overlay",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795350650,
+        "narHash": "sha256-+5kSIIcsaaGw9i9KIRIUbd6oWIttIiXlEQLJhleeXZY=",
+        "owner": "silversquirl",
+        "repo": "zig-flake",
+        "rev": "9ea1e71ae540c963c2dcec9d52a69c48156bcc03",
+        "type": "github"
+      },
+      "original": {
+        "owner": "silversquirl",
+        "repo": "zig-flake",
+        "type": "github"
+      }
+    },
+    "zig2nix": {
+      "inputs": {
+        "flake-utils": "flake-utils",
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1794807180,
+        "narHash": "sha256-vWB7d4F86w/Yza5yyvExq0Qqw8GtXoYpNxst5RIYNis=",
+        "owner": "cloudef",
+        "repo": "zig2nix",
+        "rev": "05dfeec00d7282a6a53dedede0a3cc6f0b762b60",
+        "type": "github"
+      },
+      "original": {
+        "owner": "cloudef",
+        "repo": "zig2nix",
+        "rev": "05dfeec00d7282a6a53dedede0a3cc6f0b762b60",
+        "type": "github"
+      }
+    },
+    "zls-overlay": {
+      "inputs": {
+        "nixpkgs": [
+          "zig2nix",
+          "nixpkgs"
+        ],
+        "zig-flake": "zig-flake"
+      },
+      "locked": {
+        "lastModified": 1796760951,
+        "narHash": "sha256-VWY5jh9KBpWQ2EAD5tUUSM+y9BneQGXg+Cx7I/3cO2I=",
+        "owner": "zigtools",
+        "repo": "zls",
+        "rev": "d063b84f28f224834578babf7b46fb566eb8ef4f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "zigtools",
+        "repo": "zls",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

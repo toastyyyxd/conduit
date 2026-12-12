@@ -1,0 +1,67 @@
+name: stress
+
+# Validation per configuration. Monday to Saturday runs are one hour; the
+# Sunday run is a five-hour soak. A manual dispatch can set any duration.
+on:
+  schedule:
+    # Monday to Saturday, one hour per configuration.
+    - cron: "0 3 * * 1-6"
+    # Sunday, five hours per configuration.
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      duration_s:
+        description: Seconds to run each configuration
+        required: false
+        default: "3600"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stress-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stress:
+    name: stress ${{ matrix.config }} (x86_64-linux)
+    runs-on: ubuntu-latest
+    # 6 hours is the GitHub per-job cap. Five hours plus setup has to fit
+    # inside it.
+    timeout-minutes: 360
+    env:
+      # Scheduled runs use their cron default; a manual dispatch overrides it.
+      DURATION_S: ${{ github.event.inputs.duration_s || (github.event.schedule == '0 3 * * 0' && '18000' || '3600') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - spsc_fifo
+          - mpsc_fifo
+          - spmc_fifo
+          - mpmc_fifo
+          - spsc_unordered
+          - mpsc_unordered
+          - spmc_unordered
+          - mpmc_unordered
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Allow unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+      - name: Stress ${{ matrix.config }}
+        run: |
+          # Allow half an hour beyond the run length so a hung run fails before
+          # the job timeout.
+          timeout $((DURATION_S + 1800)) nix develop .#ci -c zig build stress \
+            -Dconfig=${{ matrix.config }} \
+            -Dduration_s=$DURATION_S

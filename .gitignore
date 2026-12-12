@@ -1,0 +1,6 @@
+.env
+.direnv/
+.zig-cache/
+zig-out/
+result/
+result
