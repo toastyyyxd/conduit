@@ -34,14 +34,20 @@ jobs:
           if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
             sudo sysctl -w kernel.unprivileged_userns_clone=1
           fi
+      - name: Prepare dev shell
+        run: nix develop .#ci -c true
       - name: Format check
         run: nix develop .#ci -c zig fmt --check build.zig src test bench stress
-      - name: Unit, concurrency and ordering tests
-        run: nix develop .#ci -c zig build test --summary all
+      - name: Build unit, concurrency and ordering tests
+        run: nix develop .#ci -c zig build test-build --summary all
+      - name: Run unit, concurrency and ordering tests
+        run: timeout 120 ./zig-out/bin/conduit_tests
       - name: Nix check
         run: nix flake check
-      - name: Benchmark smoke
-        run: nix develop .#ci -c timeout 120 zig build bench
+      - name: Build benchmark
+        run: nix develop .#ci -c zig build bench-build --summary all
+      - name: Run benchmark smoke
+        run: timeout 120 ./zig-out/bin/conduit_bench
 
   stress-smoke:
     name: stress ${{ matrix.config }} (x86_64-linux)
@@ -75,5 +81,7 @@ jobs:
           fi
       - name: Prepare dev shell
         run: nix develop .#ci -c true
-      - name: Stress ${{ matrix.config }}
-        run: nix develop .#ci -c timeout 120 zig build stress -Dconfig=${{ matrix.config }} -Dduration_s=20
+      - name: Build stress ${{ matrix.config }}
+        run: nix develop .#ci -c zig build stress-build -Dconfig=${{ matrix.config }} -Dduration_s=20 --summary all
+      - name: Run stress ${{ matrix.config }}
+        run: timeout 120 ./zig-out/bin/conduit_stress

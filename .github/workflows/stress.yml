@@ -58,10 +58,15 @@ jobs:
           if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
             sudo sysctl -w kernel.unprivileged_userns_clone=1
           fi
-      - name: Stress ${{ matrix.config }}
+      - name: Prepare dev shell
+        run: nix develop .#ci -c true
+      - name: Build stress ${{ matrix.config }}
         run: |
-          # Allow half an hour beyond the run length so a hung run fails before
-          # the job timeout.
-          timeout $((DURATION_S + 1800)) nix develop .#ci -c zig build stress \
+          nix develop .#ci -c zig build stress-build \
             -Dconfig=${{ matrix.config }} \
-            -Dduration_s=$DURATION_S
+            -Dduration_s=$DURATION_S \
+            --summary all
+      - name: Run stress ${{ matrix.config }}
+        # Allow half an hour beyond the run length so a hung run fails before
+        # the job timeout.
+        run: timeout $((DURATION_S + 1800)) ./zig-out/bin/conduit_stress

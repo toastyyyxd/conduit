@@ -18,9 +18,13 @@ pub fn build(b: *std.Build) void {
     });
     test_mod.addImport("conduit", conduit);
     const tests = b.addTest(.{
+        .name = "conduit_tests",
         .root_module = test_mod,
         .use_llvm = true,
     });
+    const install_tests = b.addInstallArtifact(tests, .{});
+    const test_build_step = b.step("test-build", "Build unit, concurrency and ordering tests");
+    test_build_step.dependOn(&install_tests.step);
     const run_tests = b.addRunArtifact(tests);
     // The binary is always host-native here; Zig's foreign check misreads the
     // sandbox dynamic linker when this runs inside a Nix build.
@@ -51,6 +55,9 @@ pub fn build(b: *std.Build) void {
         .root_module = stress_mod,
         .use_llvm = true,
     });
+    const install_stress = b.addInstallArtifact(stress_exe, .{});
+    const stress_build_step = b.step("stress-build", "Build long-running stress validation");
+    stress_build_step.dependOn(&install_stress.step);
     const run_stress = b.addRunArtifact(stress_exe);
     const stress_step = b.step("stress", "Run long-running stress validation");
     stress_step.dependOn(&run_stress.step);
@@ -68,6 +75,9 @@ pub fn build(b: *std.Build) void {
         .root_module = bench_mod,
         .use_llvm = true,
     });
+    const install_bench = b.addInstallArtifact(bench_exe, .{});
+    const bench_build_step = b.step("bench-build", "Build the benchmark");
+    bench_build_step.dependOn(&install_bench.step);
     const run_bench = b.addRunArtifact(bench_exe);
     const bench_step = b.step("bench", "Benchmark Conduit");
     bench_step.dependOn(&run_bench.step);
