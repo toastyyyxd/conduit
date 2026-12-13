@@ -9,7 +9,7 @@
 //
 // Both this file and the Conduit benchmark are built for baseline x86-64
 // (`-mcpu=x86_64` here, the project's default target there) so the copy paths
-// match. See bench/reference/README.md for the measured results.
+// match. See bench/reference/readme.md for the measured results.
 //
 // Fetch deps from the repo root. Boost comes from the project's pinned nixpkgs.
 //   BOOST=$(nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#boost.dev')/include

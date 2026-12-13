@@ -17,6 +17,10 @@
     env = zig2nix.outputs.zig-env.${system} { zig = zig-bin; };
     zls = zls-overlay.packages.${system}.zls;
     hostPkgs = env.pkgs;
+    benchmarkPython = hostPkgs.python3.withPackages (pythonPackages: [
+      pythonPackages.matplotlib
+      pythonPackages.pillow
+    ]);
 
     # Hermetic test run: same suite as `nix develop -c zig build test`, but
     # built inside the Nix sandbox so `nix flake check` works without a shell.
@@ -38,6 +42,16 @@
     devShells = {
       default = env.mkShell {
         nativeBuildInputs = [ zig-bin zls ];
+        shellHook = ''
+          export ZIG_GLOBAL_CACHE_DIR="$PWD/.zig-cache"
+          mkdir -p "$ZIG_GLOBAL_CACHE_DIR"
+        '';
+      };
+
+      # Benchmark runs and plots share a shell without adding Python to the
+      # default development environment.
+      benchmarks = env.mkShell {
+        nativeBuildInputs = [ zig-bin benchmarkPython ];
         shellHook = ''
           export ZIG_GLOBAL_CACHE_DIR="$PWD/.zig-cache"
           mkdir -p "$ZIG_GLOBAL_CACHE_DIR"

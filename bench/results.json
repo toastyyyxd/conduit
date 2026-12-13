@@ -1,0 +1,60 @@
+{
+  "recorded": "2026-12-13",
+  "machine": "AMD Ryzen 7 9700X, one NUMA node",
+  "build": "optimized, baseline x86-64",
+  "single_item": [
+    {"workload": "1P1C", "queue": "rigtorp SPSCQueue", "source": "reference", "guarantee": "FIFO", "million_items_per_second": 67.950, "ns_per_item": 14.72},
+    {"workload": "1P1C", "queue": "Conduit unordered", "source": "conduit", "guarantee": "FIFO with one producer", "million_items_per_second": 72.386, "ns_per_item": 13.81},
+    {"workload": "1P1C", "queue": "Conduit fifo", "source": "conduit", "guarantee": "FIFO", "million_items_per_second": 68.454, "ns_per_item": 14.61},
+    {"workload": "1P1C", "queue": "boost lockfree spsc_queue", "source": "reference", "guarantee": "FIFO", "million_items_per_second": 33.798, "ns_per_item": 29.59},
+    {"workload": "2P1C", "queue": "Conduit unordered", "source": "conduit", "guarantee": "ticket order", "million_items_per_second": 101.301, "ns_per_item": 9.87},
+    {"workload": "2P1C", "queue": "moodycamel ConcurrentQueue", "source": "reference", "guarantee": "per-producer order", "million_items_per_second": 81.054, "ns_per_item": 12.34},
+    {"workload": "2P1C", "queue": "Conduit fifo", "source": "conduit", "guarantee": "ticket order", "million_items_per_second": 65.280, "ns_per_item": 15.32},
+    {"workload": "2P1C", "queue": "rigtorp MPMCQueue", "source": "reference", "guarantee": "ticket order", "million_items_per_second": 30.440, "ns_per_item": 32.85},
+    {"workload": "2P1C", "queue": "boost lockfree queue", "source": "reference", "guarantee": "linearizable FIFO", "million_items_per_second": 8.265, "ns_per_item": 121.00},
+    {"workload": "1P2C", "queue": "Conduit unordered", "source": "conduit", "guarantee": "ticket order", "million_items_per_second": 39.399, "ns_per_item": 25.38},
+    {"workload": "1P2C", "queue": "Conduit fifo", "source": "conduit", "guarantee": "ticket order", "million_items_per_second": 26.032, "ns_per_item": 38.41},
+    {"workload": "1P2C", "queue": "moodycamel ConcurrentQueue", "source": "reference", "guarantee": "per-producer order", "million_items_per_second": 20.986, "ns_per_item": 47.65},
+    {"workload": "1P2C", "queue": "rigtorp MPMCQueue", "source": "reference", "guarantee": "ticket order", "million_items_per_second": 18.305, "ns_per_item": 54.63},
+    {"workload": "1P2C", "queue": "boost lockfree queue", "source": "reference", "guarantee": "linearizable FIFO", "million_items_per_second": 7.509, "ns_per_item": 133.18},
+    {"workload": "2P2C", "queue": "moodycamel ConcurrentQueue", "source": "reference", "guarantee": "per-producer order", "million_items_per_second": 59.633, "ns_per_item": 16.77},
+    {"workload": "2P2C", "queue": "Conduit unordered", "source": "conduit", "guarantee": "ticket order", "million_items_per_second": 42.837, "ns_per_item": 23.34},
+    {"workload": "2P2C", "queue": "Conduit fifo", "source": "conduit", "guarantee": "ticket order", "million_items_per_second": 27.128, "ns_per_item": 36.86},
+    {"workload": "2P2C", "queue": "rigtorp MPMCQueue", "source": "reference", "guarantee": "ticket order", "million_items_per_second": 18.934, "ns_per_item": 52.82},
+    {"workload": "2P2C", "queue": "boost lockfree queue", "source": "reference", "guarantee": "linearizable FIFO", "million_items_per_second": 7.146, "ns_per_item": 139.94}
+  ],
+  "bulk": [
+    {"workload": "2P2C", "queue": "Conduit fifo", "batch": 64, "guarantee": "ticket order", "million_items_per_second": 1419.213, "ns_per_item": 0.70},
+    {"workload": "2P2C", "queue": "moodycamel ConcurrentQueue", "batch": 64, "guarantee": "per-producer order", "million_items_per_second": 1110.231, "ns_per_item": 0.90},
+    {"workload": "2P2C", "queue": "Conduit fifo", "batch": 256, "guarantee": "ticket order", "million_items_per_second": 3248.230, "ns_per_item": 0.31},
+    {"workload": "2P2C", "queue": "moodycamel ConcurrentQueue", "batch": 256, "guarantee": "per-producer order", "million_items_per_second": 2502.799, "ns_per_item": 0.40}
+  ],
+  "priority": [
+    {"workload": "4P1C full", "mode": "exact", "million_items_per_second": 20.738, "ns_per_item": 48.22, "designated_share": 24.8, "designated_external_retries_per_item": 0.04, "external_retries_per_item": 0.19},
+    {"workload": "4P1C full", "mode": "priority", "million_items_per_second": 16.127, "ns_per_item": 62.01, "designated_share": 84.5, "designated_external_retries_per_item": 0.00, "external_retries_per_item": 0.17}
+  ],
+  "contention": [
+    {"workload": "4P4C", "mode": "fifo", "million_items_per_second": 15.317, "ns_per_item": 65.29, "external_retries_per_item": 0.69, "spread_percent": 0.4},
+    {"workload": "4P4C", "mode": "unordered", "million_items_per_second": 20.683, "ns_per_item": 48.35, "external_retries_per_item": 0.71, "spread_percent": 0.1},
+    {"workload": "4P1C (full)", "mode": "fifo", "million_items_per_second": 17.952, "ns_per_item": 55.70, "external_retries_per_item": 0.52, "spread_percent": 4.3},
+    {"workload": "4P1C (full)", "mode": "unordered", "million_items_per_second": 24.002, "ns_per_item": 41.66, "external_retries_per_item": 0.58, "spread_percent": 0.2},
+    {"workload": "1P4C (empty)", "mode": "fifo", "million_items_per_second": 14.680, "ns_per_item": 68.12, "external_retries_per_item": 0.42, "spread_percent": 0.5},
+    {"workload": "1P4C (empty)", "mode": "unordered", "million_items_per_second": 20.965, "ns_per_item": 47.70, "external_retries_per_item": 0.34, "spread_percent": 0.3},
+    {"workload": "8P8C (SMT)", "mode": "fifo", "million_items_per_second": 15.097, "ns_per_item": 66.24, "external_retries_per_item": 1.26, "spread_percent": 1.8},
+    {"workload": "8P8C (SMT)", "mode": "unordered", "million_items_per_second": 18.501, "ns_per_item": 54.05, "external_retries_per_item": 1.08, "spread_percent": 0.9}
+  ],
+  "latency": [
+    {"queue": "rigtorp SPSCQueue", "percentile": "p50", "microseconds": 0.070},
+    {"queue": "rigtorp SPSCQueue", "percentile": "p90", "microseconds": 0.080},
+    {"queue": "rigtorp SPSCQueue", "percentile": "p99", "microseconds": 0.100},
+    {"queue": "Conduit unordered", "percentile": "p50", "microseconds": 0.100},
+    {"queue": "Conduit unordered", "percentile": "p90", "microseconds": 0.120},
+    {"queue": "Conduit unordered", "percentile": "p99", "microseconds": 0.150},
+    {"queue": "Conduit fifo", "percentile": "p50", "microseconds": 0.130},
+    {"queue": "Conduit fifo", "percentile": "p90", "microseconds": 0.150},
+    {"queue": "Conduit fifo", "percentile": "p99", "microseconds": 0.170},
+    {"queue": "boost lockfree spsc_queue", "percentile": "p50", "microseconds": 0.140},
+    {"queue": "boost lockfree spsc_queue", "percentile": "p90", "microseconds": 0.160},
+    {"queue": "boost lockfree spsc_queue", "percentile": "p99", "microseconds": 0.170}
+  ]
+}

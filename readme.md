@@ -133,9 +133,18 @@ zig build bench
 `test` runs the unit, concurrency and ordering suite. `bench` prints throughput
 for every concurrency/ordering pair, exact normal-versus-priority comparisons at
 batch sizes 1, 8, 64 and 256, ping-pong handoff latency for the SPSC modes, and
-a maximum-contention section: a 16-slot
-MPMC ring with single-item transfers, 4P4C, 4P1C (full), 1P4C (empty), and 8P8C
-on SMT siblings. Contention rows run fixed windows and report retries per item.
+a maximum-contention section. The latter uses a 16-slot MPMC ring with
+single-item transfers, 4P4C, 4P1C (full), 1P4C (empty), and 8P8C on SMT
+siblings. A separate full-ring priority case shows the designated producer's
+share and caller-visible retries. Contention rows run fixed windows.
+
+`bench/reference/readme.md` contains the recorded results and graphs. Regenerate
+the figures from `bench/results.json` with the plotting shell.
+
+```sh
+nix develop .#benchmarks -c python3 bench/plot.py
+```
+
 Source layout: `src/conduit.zig` is the queue, `src/copy.zig` the wrap-aware copy
 helper, and `src/serializer.zig` the declaration printer used in the
 generated-type error.

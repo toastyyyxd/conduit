@@ -234,12 +234,16 @@ fn percentile(samples: []const u64, p: usize) u64 {
 const ContentionRun = struct {
     items: u64,
     retries: u64,
+    designated_items: u64,
+    designated_retries: u64,
 };
 
 const ContentionTiming = struct {
     items_per_second: f64,
     ns_per_item: f64,
     retries_per_item: f64,
+    designated_share: f64,
+    designated_retries_per_item: f64,
     spread: f64,
 };
 
@@ -249,6 +253,7 @@ fn contentionWindow(
     mem: []u8,
     comptime producers: usize,
     comptime consumers: usize,
+    comptime claim: ClaimKind,
     window_ns: u64,
 ) !ContentionRun {
     const ring = Q.initInSlice(mem, CONTENTION_CAPACITY);
@@ -256,6 +261,8 @@ fn contentionWindow(
     var stop = std.atomic.Value(bool).init(false);
     var consumed = std.atomic.Value(u64).init(0);
     var retries = std.atomic.Value(u64).init(0);
+    var designated_items = std.atomic.Value(u64).init(0);
+    var designated_retries = std.atomic.Value(u64).init(0);
 
     const Ctx = struct {
         fn producer(
@@ -263,6 +270,8 @@ fn contentionWindow(
             go_flag: *std.atomic.Value(bool),
             stop_flag: *std.atomic.Value(bool),
             retry_count: *std.atomic.Value(u64),
+            designated_count: *std.atomic.Value(u64),
+            designated_retry_count: *std.atomic.Value(u64),
             id: usize,
             slot: usize,
         ) void {
@@ -272,10 +281,22 @@ fn contentionWindow(
             var value: u64 = @as(u64, @intCast(id)) << 32;
             while (!stop_flag.load(.acquire)) {
                 buf[0] = value;
-                if (r.pushSome(buf[0..]) == 0) {
+                var wrote: u64 = 0;
+                if (comptime claim == .some) {
+                    wrote = r.pushSome(buf[0..]);
+                } else if (comptime claim == .exact) {
+                    if (r.push(buf[0..])) wrote = 1;
+                } else if (id == 0) {
+                    if (r.pushPriority(buf[0..])) wrote = 1;
+                } else if (r.push(buf[0..])) {
+                    wrote = 1;
+                }
+                if (wrote == 0) {
                     _ = retry_count.fetchAdd(1, .monotonic);
+                    if (id == 0) _ = designated_retry_count.fetchAdd(1, .monotonic);
                     std.atomic.spinLoopHint();
                 } else {
+                    if (id == 0) _ = designated_count.fetchAdd(1, .monotonic);
                     value +%= 1;
                 }
             }
@@ -316,7 +337,7 @@ fn contentionWindow(
     var spawned: usize = 0;
     for (0..producers) |i| {
         threads[spawned] = try std.Thread.spawn(.{}, Ctx.producer, .{
-            ring, &go, &stop, &retries, i, i,
+            ring, &go, &stop, &retries, &designated_items, &designated_retries, i, i,
         });
         spawned += 1;
     }
@@ -331,37 +352,60 @@ fn contentionWindow(
     sleepNs(io, window_ns);
     const items = consumed.load(.monotonic);
     const retry_count = retries.load(.monotonic);
+    const designated_count = designated_items.load(.monotonic);
+    const designated_retry_count = designated_retries.load(.monotonic);
     stop.store(true, .release);
     for (threads[0..spawned]) |t| t.join();
-    return .{ .items = items, .retries = retry_count };
+    return .{
+        .items = items,
+        .retries = retry_count,
+        .designated_items = designated_count,
+        .designated_retries = designated_retry_count,
+    };
 }
 
-fn contentionRow(io: std.Io, comptime Q: type, comptime producers: usize, comptime consumers: usize) !ContentionTiming {
+fn contentionRow(
+    io: std.Io,
+    comptime Q: type,
+    comptime producers: usize,
+    comptime consumers: usize,
+    comptime claim: ClaimKind,
+) !ContentionTiming {
     const window_ns = if (producers + consumers > 8) CONTENTION_SMT_WINDOW_NS else CONTENTION_WINDOW_NS;
     const mem = try allocQueue(Q, CONTENTION_CAPACITY);
     defer std.heap.page_allocator.free(mem);
 
-    _ = try contentionWindow(io, Q, mem, producers, consumers, window_ns / 2);
+    _ = try contentionWindow(io, Q, mem, producers, consumers, claim, window_ns / 2);
     var runs: [REPS]ContentionRun = undefined;
-    for (&runs) |*run| run.* = try contentionWindow(io, Q, mem, producers, consumers, window_ns);
+    for (&runs) |*run| run.* = try contentionWindow(io, Q, mem, producers, consumers, claim, window_ns);
 
     var items: [REPS]u64 = undefined;
     var retries: [REPS]u64 = undefined;
+    var designated_items: [REPS]u64 = undefined;
+    var designated_retries: [REPS]u64 = undefined;
     for (runs, 0..) |run, i| {
         items[i] = run.items;
         retries[i] = run.retries;
+        designated_items[i] = run.designated_items;
+        designated_retries[i] = run.designated_retries;
     }
     std.sort.pdq(u64, &items, {}, std.sort.asc(u64));
     std.sort.pdq(u64, &retries, {}, std.sort.asc(u64));
+    std.sort.pdq(u64, &designated_items, {}, std.sort.asc(u64));
+    std.sort.pdq(u64, &designated_retries, {}, std.sort.asc(u64));
 
     const median_items = items[REPS / 2];
     const median_retries = retries[REPS / 2];
+    const median_designated_items = designated_items[REPS / 2];
+    const median_designated_retries = designated_retries[REPS / 2];
     const window_s = @as(f64, @floatFromInt(window_ns)) / 1e9;
     const count = @as(f64, @floatFromInt(median_items));
     return .{
         .items_per_second = count / window_s,
         .ns_per_item = if (median_items == 0) std.math.inf(f64) else @as(f64, @floatFromInt(window_ns)) / count,
         .retries_per_item = if (median_items == 0) std.math.inf(f64) else @as(f64, @floatFromInt(median_retries)) / count,
+        .designated_share = if (median_items == 0) 0 else @as(f64, @floatFromInt(median_designated_items)) / count * 100.0,
+        .designated_retries_per_item = if (median_designated_items == 0) std.math.inf(f64) else @as(f64, @floatFromInt(median_designated_retries)) / @as(f64, @floatFromInt(median_designated_items)),
         .spread = if (median_items == 0) 0 else @as(f64, @floatFromInt(items[REPS - 1] - items[0])) / count * 100.0,
     };
 }
@@ -425,13 +469,41 @@ pub fn main(init: std.process.Init) !void {
         }
     }
 
+    // Producer 0 uses pushPriority in the priority row and push in the exact
+    // row. All other producers use push in both rows, so only producer 0's wait
+    // moves from the caller into the queue. Internal priority spins are not
+    // external retries and therefore do not inflate the retry counters.
+    std.debug.print(
+        "\nPriority admission: MPMC FIFO, 4P1C full, batch 1, ring {d} slots\n",
+        .{CONTENTION_CAPACITY},
+    );
+    std.debug.print(
+        "{s:<18} {s:>12} {s:>12} {s:>16} {s:>16}\n",
+        .{ "producer 0", "M items/s", "share", "own retries/item", "all retries/item" },
+    );
+    const priority_modes = .{
+        BenchMode{ .name = "exact", .Q = Queue(.mpmc, .fifo), .producers = 4, .consumers = 1, .claim = .exact },
+        BenchMode{ .name = "priority", .Q = PriorityQueue(.mpmc), .producers = 4, .consumers = 1, .claim = .priority },
+    };
+    inline for (priority_modes) |mode| {
+        if (nowNs(io) < deadline) {
+            const t = try contentionRow(io, mode.Q, mode.producers, mode.consumers, mode.claim);
+            std.debug.print(
+                "{s:<18} {d:>12.3} {d:>11.1}% {d:>16.2} {d:>16.2}\n",
+                .{ mode.name, t.items_per_second / 1e6, t.designated_share, t.designated_retries_per_item, t.retries_per_item },
+            );
+        } else {
+            std.debug.print("{s:<18} {s}\n", .{ mode.name, "skipped (budget)" });
+        }
+    }
+
     // Ring 16 and batch 1: producers stay full, consumers stay empty, and both
     // sides collide on the claim path. 4P1C and 1P4C cover each backpressure
     // direction, and 8P8C puts every pair on SMT siblings.
     std.debug.print("\nMaximum contention: MPMC, batch 1, ring {d} slots\n", .{CONTENTION_CAPACITY});
     std.debug.print(
         "{s:<22} {s:>12} {s:>10} {s:>12} {s:>9}\n",
-        .{ "topology", "M items/s", "ns/item", "retries/item", "spread" },
+        .{ "topology", "M items/s", "ns/item", "external retries/item", "spread" },
     );
     const contention_modes = .{
         BenchMode{ .name = "4P4C fifo", .Q = Queue(.mpmc, .fifo), .producers = 4, .consumers = 4 },
@@ -445,7 +517,7 @@ pub fn main(init: std.process.Init) !void {
     };
     inline for (contention_modes) |mode| {
         if (nowNs(io) < deadline) {
-            const t = try contentionRow(io, mode.Q, mode.producers, mode.consumers);
+            const t = try contentionRow(io, mode.Q, mode.producers, mode.consumers, .some);
             std.debug.print(
                 "{s:<22} {d:>12.3} {d:>10.2} {d:>12.2} {d:>8.1}%\n",
                 .{ mode.name, t.items_per_second / 1e6, t.ns_per_item, t.retries_per_item, t.spread },
