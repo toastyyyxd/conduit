@@ -22,7 +22,7 @@ It lives in caller-provided memory and keeps no thread-local state. The fast pat
 takes no lock or allocator call. Beyond `push` and `pop`:
 
 - exact, best-effort and tiered batch claims
-- a designated priority thread per side, claiming with a single fetch-add
+- exact priority reservations with one fetch-add, followed by an availability wait
 - `produce` and `compute`, which hand a view of the claimed slots to a callback
   so items are built or read in place instead of copied
 - ring-to-ring `import` for moving a stable, idle queue
@@ -94,9 +94,16 @@ if (ring.pop(out[0..])) {
 
 `push` and `pop` are exact. `pushSome` and `popSome` return how many items fit.
 `pushTiered` and `popTiered` take a tier list and claim the largest tier that
-fits. The `*Priority` variants claim with one fetch-add instead of a CAS, and
-only one designated thread per side may call them. `produce` and `compute` claim
-once, run a callback against the view, and accept an optional error set.
+fits. `produce` and `compute` claim once, run a callback against the view, and
+accept an optional error set.
+
+Set `.priority = .exact_wait` to enable `pushPriority`, `popPriority`,
+`producePriority` and `computePriority`. These exact variants reserve their full
+range with one fetch-add, then wait for the range to become available instead of
+rolling the claim back. They require a designated thread on a shared FIFO
+producer or consumer role. Later normal claims receive later positions, so they
+cannot overtake a reservation. Priority bounds admission, but earlier
+publications still finish first. Ordinary operations remain nonblocking.
 
 ## Guarantees
 
@@ -124,8 +131,9 @@ zig build bench
 ```
 
 `test` runs the unit, concurrency and ordering suite. `bench` prints throughput
-for every concurrency/ordering pair at batch sizes 1, 8, 64 and 256, ping-pong
-handoff latency for the SPSC modes, and a maximum-contention section: a 16-slot
+for every concurrency/ordering pair, exact normal-versus-priority comparisons at
+batch sizes 1, 8, 64 and 256, ping-pong handoff latency for the SPSC modes, and
+a maximum-contention section: a 16-slot
 MPMC ring with single-item transfers, 4P4C, 4P1C (full), 1P4C (empty), and 8P8C
 on SMT siblings. Contention rows run fixed windows and report retries per item.
 Source layout: `src/conduit.zig` is the queue, `src/copy.zig` the wrap-aware copy
@@ -135,7 +143,7 @@ generated-type error.
 ## Testing
 
 `stress` validates exactly-once delivery, per-producer order, drain, `isStable`,
-and `import`, for as long as you ask:
+`import`, and mixed exact-priority and normal claiming, for as long as you ask:
 
 ```sh
 zig build stress -Dconfig=mpmc_fifo -Dduration_s=60

@@ -14,6 +14,7 @@ fn Queue(comptime concurrency: anytype, comptime ordering: anytype) type {
         .structure = .aos,
         .concurrency = concurrency,
         .ordering = ordering,
+        .priority = .exact_wait,
         .ExternalMutable = []Item,
         .ExternalImmutable = []const Item,
         .Internal = conduit.View(Item),
@@ -51,8 +52,12 @@ fn Aggregates(comptime producers: usize) type {
 }
 
 fn expectedSum(last_seq_exclusive: u64) u64 {
-    // Sum of 0..n-1, wrapping; compared against the same wrapping arithmetic.
-    return (last_seq_exclusive *% (last_seq_exclusive -% 1)) / 2;
+    // Divide an even factor before multiplication. Dividing the wrapped product
+    // loses every overflow bit and fails once long runs produce enough items.
+    if (last_seq_exclusive % 2 == 0) {
+        return (last_seq_exclusive / 2) *% (last_seq_exclusive -% 1);
+    }
+    return last_seq_exclusive *% ((last_seq_exclusive -% 1) / 2);
 }
 
 fn expectedXor(last_seq_exclusive: u64) u64 {
@@ -104,7 +109,11 @@ fn runConfig(io: std.Io, comptime Q: type, comptime producers: usize, comptime c
                 }
                 var wrote: u64 = 0;
                 if (id == 0 and call % 5 == 0) {
-                    wrote = ctx.ring.pushPrioritySome(buf[0..batch]);
+                    if (comptime Q == MpscFifo or Q == MpmcFifo) {
+                        if (ctx.ring.pushPriority(buf[0..batch])) wrote = batch;
+                    } else if (ctx.ring.push(buf[0..batch])) {
+                        wrote = batch;
+                    }
                 } else if (call % 7 == 0) {
                     if (ctx.ring.push(buf[0..batch])) wrote = batch;
                 } else {

@@ -32,6 +32,18 @@ const U32AosMpmcFifo = Conduit(.{
     .Internal = View(u32),
 });
 
+const U32AosMpmcFifoPriority = Conduit(.{
+    .Item = u32,
+    .structure = .aos,
+    .concurrency = .mpmc,
+    .ordering = .fifo,
+    .priority = .exact_wait,
+    .cross_cluster = true,
+    .ExternalMutable = []u32,
+    .ExternalImmutable = []const u32,
+    .Internal = View(u32),
+});
+
 const U32AosMpscFifo = Conduit(.{
     .Item = u32,
     .structure = .aos,
@@ -118,7 +130,7 @@ const SoaJobSpscFifo = Conduit(.{
 // api
 
 test "aos mpmc fifo transfers and estimates" {
-    const Q = U32AosMpmcFifo;
+    const Q = U32AosMpmcFifoPriority;
     const capacity: u64 = 32;
     const mem = try allocQueue(Q, capacity);
     defer std.heap.page_allocator.free(mem);
@@ -131,18 +143,18 @@ test "aos mpmc fifo transfers and estimates" {
     try std.testing.expectEqual(@as(u64, 8), ring.pushSome(in[0..8]));
     try std.testing.expect(!ring.push(in[0..16])); // no room for 16
     try std.testing.expect(ring.pushPriority(in[0..4]));
-    try std.testing.expectEqual(@as(u64, 4), ring.pushPrioritySome(in[0..4]));
+    try std.testing.expectEqual(@as(u64, 4), ring.pushSome(in[0..4]));
     // The previous four pushes filled all 32 slots: tiered claims fit nothing.
     try std.testing.expectEqual(@as(u64, 0), ring.pushTiered(2, .{ 8, 4 }, in[0..8]));
-    try std.testing.expectEqual(@as(u64, 0), ring.pushPriorityTiered(2, .{ 2, 1 }, in[0..2]));
+    try std.testing.expectEqual(@as(u64, 0), ring.pushTiered(2, .{ 2, 1 }, in[0..2]));
 
     var out: [32]u32 = undefined;
     try std.testing.expectEqual(@as(u64, 8), ring.popSome(out[0..8]));
     try std.testing.expect(ring.pop(out[0..4]));
-    try std.testing.expectEqual(@as(u64, 4), ring.popPrioritySome(out[0..4]));
+    try std.testing.expectEqual(@as(u64, 4), ring.popSome(out[0..4]));
     try std.testing.expect(ring.popPriority(out[0..2]));
     try std.testing.expectEqual(@as(u64, 4), ring.popTiered(2, .{ 4, 2 }, out[0..4]));
-    try std.testing.expectEqual(@as(u64, 2), ring.popPriorityTiered(2, .{ 2, 1 }, out[0..2]));
+    try std.testing.expectEqual(@as(u64, 2), ring.popTiered(2, .{ 2, 1 }, out[0..2]));
     const drained = ring.popSome(out[0..32]);
     try std.testing.expectEqual(@as(u64, 8), drained);
 
@@ -152,7 +164,7 @@ test "aos mpmc fifo transfers and estimates" {
 }
 
 test "callbacks see runtime-free views and errors still consume" {
-    const Q = U32AosMpmcFifo;
+    const Q = U32AosMpmcFifoPriority;
     const capacity: u64 = 32;
     const mem = try allocQueue(Q, capacity);
     defer std.heap.page_allocator.free(mem);
@@ -173,7 +185,7 @@ test "callbacks see runtime-free views and errors still consume" {
         }
     }.run);
     try std.testing.expectEqual(@as(u64, 4), produced);
-    try std.testing.expect(ring.produce(2, &next, void, struct {
+    try std.testing.expect(ring.producePriority(2, &next, void, struct {
         fn run(counter: *u32, view: View(u32)) void {
             for (view.first) |*slot| {
                 slot.* = counter.*;
@@ -205,7 +217,7 @@ test "callbacks see runtime-free views and errors still consume" {
             for (view.second) |v| total.* += v;
         }
     };
-    try std.testing.expect(ring.compute(4, &sum, void, Sum.run));
+    try std.testing.expect(ring.computePriority(4, &sum, void, Sum.run));
     try std.testing.expectEqual(@as(u64, 100 + 101 + 102 + 103), sum);
 
     sum = 0;
@@ -506,39 +518,61 @@ test "mpmc fifo concurrent delivers every value once" {
     try std.testing.expectEqual(@as(usize, 0), failures.load(.monotonic));
 }
 
-// fifo priority should not use non-saturated fats and arithmetic
-test "fifo priority rollback stays inside one capacity (regression)" {
-    const Q = U32AosMpmcFifo;
+test "fifo priority producer waits for a full reservation" {
+    const Q = U32AosMpmcFifoPriority;
     const capacity: u64 = 8;
     const mem = try allocQueue(Q, capacity);
     defer std.heap.page_allocator.free(mem);
     const ring = Q.initInSlice(mem, capacity);
 
     var fill: [8]u32 = .{ 0, 1, 2, 3, 4, 5, 6, 7 };
-    try std.testing.expect(ring.push(fill[0..])); // the ring is full
-
-    var stop = std.atomic.Value(bool).init(false);
+    try std.testing.expect(ring.push(fill[0..]));
     const Priority = struct {
-        fn run(r: *Q, stop_flag: *std.atomic.Value(bool)) void {
-            var buf = [_]u32{0};
-            while (!stop_flag.load(.monotonic)) _ = r.pushPrioritySome(buf[0..]);
+        fn run(r: *Q) void {
+            var buf = [_]u32{9};
+            std.debug.assert(r.pushPriority(buf[0..]));
         }
     };
-    const Normal = struct {
-        fn run(r: *Q, stop_flag: *std.atomic.Value(bool)) void {
-            var buf = [_]u32{0};
-            for (0..100_000) |_| _ = r.pushSome(buf[0..]);
-            stop_flag.store(true, .monotonic);
-        }
-    };
-    const priority = try std.Thread.spawn(.{}, Priority.run, .{ ring, &stop });
-    const normal = try std.Thread.spawn(.{}, Normal.run, .{ ring, &stop });
-    normal.join();
-    priority.join();
+    const priority = try std.Thread.spawn(.{}, Priority.run, .{ring});
+    while (ring.debugLoadCounter(.producer, .claimed) != capacity + 1)
+        std.atomic.spinLoopHint();
 
-    // Nothing was ever actually claimed, so both sides are stable.
+    // The priority reservation occupies the next free slot before this normal call.
+    var extra = [_]u32{100};
+    try std.testing.expect(!ring.push(extra[0..]));
+    var first: [1]u32 = undefined;
+    try std.testing.expect(ring.pop(first[0..]));
+    priority.join();
+    try std.testing.expectEqual(@as(u32, 0), first[0]);
+
+    var out: [8]u32 = undefined;
+    try std.testing.expect(ring.pop(out[0..]));
+    const expected = [8]u32{ 1, 2, 3, 4, 5, 6, 7, 9 };
+    for (out, expected) |got, want| try std.testing.expectEqual(want, got);
     try std.testing.expect(ring.isStable());
-    try std.testing.expectEqual(@as(u64, capacity), ring.estimateCountLower());
+}
+
+test "fifo priority consumer waits for an empty reservation" {
+    const Q = U32AosMpmcFifoPriority;
+    const mem = try allocQueue(Q, 8);
+    defer std.heap.page_allocator.free(mem);
+    const ring = Q.initInSlice(mem, 8);
+
+    var out = [1]u32{0};
+    const Priority = struct {
+        fn run(r: *Q, dst: *[1]u32) void {
+            std.debug.assert(r.popPriority(dst[0..]));
+        }
+    };
+    const priority = try std.Thread.spawn(.{}, Priority.run, .{ ring, &out });
+    while (ring.debugLoadCounter(.consumer, .claimed) != 1)
+        std.atomic.spinLoopHint();
+
+    var input = [1]u32{42};
+    try std.testing.expect(ring.push(input[0..]));
+    priority.join();
+    try std.testing.expectEqual(@as(u32, 42), out[0]);
+    try std.testing.expect(ring.isStable());
 }
 
 fn soaProducer(ring: *SoaJobMpmcUnordered, producer_id: u64) void {

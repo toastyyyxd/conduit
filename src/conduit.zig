@@ -22,6 +22,7 @@ fn execBackoff(backoff: *usize) void {
 }
 
 // exposed enums
+const Priority = enum { none, exact_wait };
 const Concurrency = enum { mpmc, mpsc, spmc, spsc };
 const Ordering = enum {
     /// First in first out, benefits from batching, suffers from high contention at small batches.
@@ -108,6 +109,8 @@ pub const Config = struct {
     structure: Structure,
     concurrency: Concurrency,
     ordering: Ordering,
+    /// Enable exact priority methods that reserve with fetchAdd and wait for availability.
+    priority: Priority = .none,
     /// Provide an existing SoA mutable type if that is more appropiate for your usecase, or use .Item
     ExternalMutable: type = void, // []T or struct { field: []FieldT }
     ExternalImmutable: type = void, // []const T or struct { field: []const FieldT }
@@ -206,6 +209,12 @@ pub fn Conduit(comptime config: Config) type {
         // typing
         const Self = @This();
         const Item = config.Item;
+        fn checkPriority(comptime role: Role) void {
+            if (config.priority != .exact_wait)
+                @compileError("Priority methods require .priority = .exact_wait in Conduit Config");
+            if (!role.isMulti(config))
+                @compileError("Priority methods require a shared FIFO producer or consumer role");
+        }
         pub const Internal = if (config.Internal != void) config.Internal else auto_Internal;
         pub const ExternalImmutable = if (config.ExternalImmutable != void) config.ExternalImmutable else auto_ExternalImmutable;
         pub const ExternalMutable = if (config.ExternalMutable != void) config.ExternalMutable else auto_ExternalMutable;
@@ -449,35 +458,17 @@ pub fn Conduit(comptime config: Config) type {
             return self.doTransfer(.consumer, .tiered, false, &tiers, items);
         }
 
-        /// Priority variant of `push`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
+        /// Claims exactly `items.len` slots with one fetchAdd, then waits for space.
+        /// Requires .priority = .exact_wait and a designated thread on a shared FIFO producer.
         pub fn pushPriority(self: *Self, items: ExternalImmutable) bool {
+            comptime checkPriority(.producer);
             return self.doTransfer(.producer, .exact, true, &[_]u64{}, items);
         }
-        /// Priority variant of `pushSome`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
-        pub fn pushPrioritySome(self: *Self, items: ExternalImmutable) u64 {
-            return self.doTransfer(.producer, .partial, true, &[_]u64{}, items);
-        }
-        /// Priority variant of `pop`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
+        /// Claims exactly `items.len` items with one fetchAdd, then waits for availability.
+        /// Requires .priority = .exact_wait and a designated thread on a shared FIFO consumer.
         pub fn popPriority(self: *Self, items: ExternalMutable) bool {
+            comptime checkPriority(.consumer);
             return self.doTransfer(.consumer, .exact, true, &[_]u64{}, items);
-        }
-        /// Priority variant of `popSome`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
-        pub fn popPrioritySome(self: *Self, items: ExternalMutable) u64 {
-            return self.doTransfer(.consumer, .partial, true, &[_]u64{}, items);
-        }
-        /// Priority variant of `pushTiered`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
-        pub fn pushPriorityTiered(self: *Self, comptime N: usize, tiers: [N]u64, items: ExternalImmutable) u64 {
-            return self.doTransfer(.producer, .tiered, true, &tiers, items);
-        }
-        /// Priority variant of `popTiered`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
-        pub fn popPriorityTiered(self: *Self, comptime N: usize, tiers: [N]u64, items: ExternalMutable) u64 {
-            return self.doTransfer(.consumer, .tiered, true, &tiers, items);
         }
 
         /// Claims exactly `count` items and passes an `Internal` internal to the callback, which is executed inline.
@@ -525,35 +516,17 @@ pub fn Conduit(comptime config: Config) type {
             return self.doCallback(.producer, .tiered, false, 0, &tiers, ctx, E, callback);
         }
 
-        /// Priority variant of `produce`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
+        /// Reserves exactly `count` slots with one fetchAdd, waits for space, then invokes `callback`.
+        /// Requires .priority = .exact_wait and a designated thread on a shared FIFO producer.
         pub fn producePriority(self: *Self, count: u64, ctx: anytype, E: type, comptime callback: ComputeCallback(@TypeOf(ctx), E, void)) OptionalErrorUnion(E, bool) {
+            comptime checkPriority(.producer);
             return self.doCallback(.producer, .exact, true, count, &[_]u64{}, ctx, E, callback);
         }
-        /// Priority variant of `produceSome`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
-        pub fn producePrioritySome(self: *Self, count: u64, ctx: anytype, E: type, comptime callback: ComputeCallback(@TypeOf(ctx), E, void)) OptionalErrorUnion(E, usize) {
-            return self.doCallback(.producer, .partial, true, count, &[_]u64{}, ctx, E, callback);
-        }
-        /// Priority variant of `produceTiered`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
-        pub fn producePriorityTiered(self: *Self, comptime N: usize, tiers: [N]u64, ctx: anytype, E: type, comptime callback: ComputeCallback(@TypeOf(ctx), E, void)) OptionalErrorUnion(E, usize) {
-            return self.doCallback(.producer, .tiered, true, 0, &tiers, ctx, E, callback);
-        }
-        /// Priority variant of `compute`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
+        /// Reserves exactly `count` items with one fetchAdd, waits for availability, then invokes `callback`.
+        /// Requires .priority = .exact_wait and a designated thread on a shared FIFO consumer.
         pub fn computePriority(self: *Self, count: u64, ctx: anytype, E: type, comptime callback: ComputeCallback(@TypeOf(ctx), E, void)) OptionalErrorUnion(E, bool) {
+            comptime checkPriority(.consumer);
             return self.doCallback(.consumer, .exact, true, count, &[_]u64{}, ctx, E, callback);
-        }
-        /// Priority variant of `computeSome`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
-        pub fn computePrioritySome(self: *Self, count: u64, ctx: anytype, E: type, comptime callback: ComputeCallback(@TypeOf(ctx), E, void)) OptionalErrorUnion(E, usize) {
-            return self.doCallback(.consumer, .partial, true, count, &[_]u64{}, ctx, E, callback);
-        }
-        /// Priority variant of `computeTiered`. Uses `fetchAdd` claiming instead of CAS.
-        /// Only one designated thread may call priority methods per role.
-        pub fn computePriorityTiered(self: *Self, comptime N: usize, tiers: [N]u64, ctx: anytype, E: type, comptime callback: ComputeCallback(@TypeOf(ctx), E, void)) OptionalErrorUnion(E, usize) {
-            return self.doCallback(.consumer, .tiered, true, 0, &tiers, ctx, E, callback);
         }
 
         // public heuristics
@@ -758,10 +731,8 @@ pub fn Conduit(comptime config: Config) type {
 
         fn calculateAvailable(self: *Self, comptime role: Role, own: u64, limit: u64) u64 {
             return switch (role) {
-                // Limited by capacity. Saturating: a concurrent priority claim reserves with
-                // fetchAdd before it checks the space and rolls back, so `own` may exceed
-                // `limit + capacity` for a moment. Clamp instead of wrapping (or panicking)
-                // on that transient over-claim.
+                // Limited by capacity. Saturating subtraction also keeps this safe
+                // if a stale peer fence makes `own` appear larger than expected.
                 .producer => self.capacity -| (own -| limit),
                 // limited by producers
                 .consumer => limit -| own,
@@ -878,21 +849,23 @@ pub fn Conduit(comptime config: Config) type {
         }
 
         fn claimFifoMultiPriority(self: *Self, comptime role: Role, comptime mode: ClaimMode, requested: u64, tiers: []const u64) ClaimResult {
+            if (mode != .exact)
+                @compileError("Only exact priority claims can wait for an entire reservation");
+            _ = tiers;
             const own_counter = self.getCounter(role, .claimed);
             const limit_counter = self.getCounter(role.flip(), .published);
 
+            // Keep the entire reservation when space is temporarily lacking. Normal
+            // claims receive later positions, so no counter rollback is necessary.
             const current_own = own_counter.fetchAdd(requested, .acquire);
-            const current_limit = limit_counter.load(.acquire);
-            const available = self.calculateAvailable(role, current_own, current_limit);
-            const count: u64 = resolveCount(mode, requested, available, tiers);
-            if (count == 0) {
-                _ = own_counter.fetchSub(requested, .monotonic);
-                return .{ .count = 0, .start_idx = current_own };
+            while (true) {
+                const current_limit = limit_counter.load(.acquire);
+                const available = self.calculateAvailable(role, current_own, current_limit);
+                if (available >= requested) {
+                    return .{ .count = requested, .start_idx = current_own };
+                }
+                std.atomic.spinLoopHint();
             }
-            if (count < requested) {
-                _ = own_counter.fetchSub(requested - count, .monotonic);
-            }
-            return .{ .count = count, .start_idx = current_own };
         }
 
         fn claimFifoMulti(self: *Self, comptime role: Role, comptime mode: ClaimMode, requested: u64, tiers: []const u64) ClaimResult {
@@ -957,8 +930,7 @@ pub fn Conduit(comptime config: Config) type {
                 .unordered => self.publishUnordered(role, expected_current, new_val),
             }
         }
-        // fifo doesn't work for publish priority,
-        // since we claimed with priority we SHOULD optimally be the one who's publishing before everyone else anyway
+        // Priority affects admission only. FIFO publication still follows claim order.
         fn publishFifo(self: *Self, comptime role: Role, expected_current: u64, new_val: u64) void {
             const publish_counter = self.getCounter(role, .published);
             if (role.isMulti(config)) {

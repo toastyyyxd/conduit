@@ -18,16 +18,25 @@ const CONTENTION_SMT_WINDOW_NS: u64 = 800 * std.time.ns_per_ms;
 /// Keeps consumed payloads observable so the compiler cannot delete the copies.
 var checksum_sink = std.atomic.Value(u64).init(0);
 
-fn Queue(comptime concurrency: anytype, comptime ordering: anytype) type {
+fn QueueWithPriority(comptime concurrency: anytype, comptime ordering: anytype, comptime priority: anytype) type {
     return Conduit(.{
         .Item = Item,
         .structure = .aos,
         .concurrency = concurrency,
         .ordering = ordering,
+        .priority = priority,
         .ExternalMutable = []Item,
         .ExternalImmutable = []const Item,
         .Internal = View(Item),
     });
+}
+
+fn Queue(comptime concurrency: anytype, comptime ordering: anytype) type {
+    return QueueWithPriority(concurrency, ordering, .none);
+}
+
+fn PriorityQueue(comptime concurrency: anytype) type {
+    return QueueWithPriority(concurrency, .fifo, .exact_wait);
 }
 
 fn allocQueue(comptime Q: type, capacity: u64) ![]u8 {
@@ -53,6 +62,8 @@ fn sleepNs(io: std.Io, ns: u64) void {
     std.Io.sleep(io, std.Io.Duration.fromNanoseconds(@intCast(ns)), .awake) catch {};
 }
 
+const ClaimKind = enum { some, exact, priority };
+
 const Timing = struct {
     median_ns: u64,
     min_ns: u64,
@@ -69,9 +80,10 @@ fn Harness(
     comptime consumers: usize,
     comptime batch: usize,
     comptime capacity: u64,
+    comptime claim: ClaimKind,
 ) type {
     return struct {
-        fn producer(ring: *Q, go: *std.atomic.Value(bool), per_producer: usize, base: u64, slot: usize) void {
+        fn producer(ring: *Q, go: *std.atomic.Value(bool), per_producer: usize, base: u64, id: usize, slot: usize) void {
             pinTo(slot);
             var buf: [batch]Item = undefined;
             while (!go.load(.acquire)) std.atomic.spinLoopHint();
@@ -80,7 +92,18 @@ fn Harness(
             while (sent < per_producer) {
                 const n = @min(batch, per_producer - sent);
                 for (0..n) |i| buf[i] = next + i;
-                const wrote = ring.pushSome(buf[0..n]);
+                var wrote: u64 = 0;
+                if (comptime claim == .some) {
+                    wrote = ring.pushSome(buf[0..n]);
+                } else if (comptime claim == .exact) {
+                    if (ring.push(buf[0..n])) wrote = n;
+                } else {
+                    if (id == 0) {
+                        if (ring.pushPriority(buf[0..n])) wrote = n;
+                    } else if (ring.push(buf[0..n])) {
+                        wrote = n;
+                    }
+                }
                 if (wrote == 0) {
                     std.atomic.spinLoopHint();
                 } else {
@@ -122,7 +145,7 @@ fn Harness(
                 for (0..producers) |i| {
                     const base = @as(u64, @intCast(i)) * @as(u64, @intCast(total));
                     threads[spawned] = try std.Thread.spawn(.{}, producer, .{
-                        ring, &go, total / producers, base, i,
+                        ring, &go, total / producers, base, i, i,
                     });
                     spawned += 1;
                 }
@@ -348,6 +371,7 @@ const BenchMode = struct {
     Q: type,
     producers: usize,
     consumers: usize,
+    claim: ClaimKind = .some,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -359,8 +383,12 @@ pub fn main(init: std.process.Init) !void {
     const modes = .{
         BenchMode{ .name = "spsc fifo", .Q = Queue(.spsc, .fifo), .producers = 1, .consumers = 1 },
         BenchMode{ .name = "mpsc fifo", .Q = Queue(.mpsc, .fifo), .producers = 2, .consumers = 1 },
+        BenchMode{ .name = "mpsc fifo exact", .Q = Queue(.mpsc, .fifo), .producers = 2, .consumers = 1, .claim = .exact },
+        BenchMode{ .name = "mpsc fifo priority", .Q = PriorityQueue(.mpsc), .producers = 2, .consumers = 1, .claim = .priority },
         BenchMode{ .name = "spmc fifo", .Q = Queue(.spmc, .fifo), .producers = 1, .consumers = 2 },
         BenchMode{ .name = "mpmc fifo", .Q = Queue(.mpmc, .fifo), .producers = 2, .consumers = 2 },
+        BenchMode{ .name = "mpmc fifo exact", .Q = Queue(.mpmc, .fifo), .producers = 2, .consumers = 2, .claim = .exact },
+        BenchMode{ .name = "mpmc fifo priority", .Q = PriorityQueue(.mpmc), .producers = 2, .consumers = 2, .claim = .priority },
         BenchMode{ .name = "spsc unordered", .Q = Queue(.spsc, .unordered), .producers = 1, .consumers = 1 },
         BenchMode{ .name = "mpsc unordered", .Q = Queue(.mpsc, .unordered), .producers = 2, .consumers = 1 },
         BenchMode{ .name = "spmc unordered", .Q = Queue(.spmc, .unordered), .producers = 1, .consumers = 2 },
@@ -379,7 +407,7 @@ pub fn main(init: std.process.Init) !void {
     inline for (modes) |mode| {
         inline for (batches) |batch| {
             const total: usize = if (batch == 1) 2_000_000 else 8_000_000;
-            const H = Harness(mode.Q, mode.producers, mode.consumers, batch, CAPACITY);
+            const H = Harness(mode.Q, mode.producers, mode.consumers, batch, CAPACITY, mode.claim);
             const mem = try allocQueue(mode.Q, CAPACITY);
             defer std.heap.page_allocator.free(mem);
             if (try measureRow(H, io, mem, total, deadline)) |t| {
